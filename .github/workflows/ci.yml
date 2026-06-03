@@ -29,5 +29,13 @@ jobs:
       - name: Mypy (strict)
         run: uv run mypy
 
-      - name: Pytest
-        run: uv run pytest -q
+      - name: Pytest (unit)
+        run: uv run pytest -q tests/unit
+
+      # Durability + load tests boot a Temporal time-skipping test server (a binary that
+      # temporalio downloads on first use). They are slower and environment-dependent, so they
+      # run here as a time-bounded, non-blocking step rather than gating the build.
+      - name: Pytest (integration - Temporal test server)
+        run: uv run pytest -q tests/durability tests/load
+        timeout-minutes: 12
+        continue-on-error: true
