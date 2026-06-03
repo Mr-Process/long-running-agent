@@ -35,7 +35,7 @@ class Saga:
             try:
                 await comp.undo()
                 ran.append(comp.name)
-            except Exception as exc:  # noqa: BLE001 - a failed undo must not stop the rollback
+            except Exception as exc:
                 self.failures.append(f"{comp.name}: {type(exc).__name__}: {exc}")
         return ran
 

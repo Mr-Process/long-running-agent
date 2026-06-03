@@ -80,7 +80,9 @@ class ClaudeModel(ModelProvider):
         blocks = data.get("content", [])
         text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         tool_calls = [
-            ToolCall(id=str(b.get("id", "")), name=str(b.get("name", "")), arguments=b.get("input", {}))
+            ToolCall(
+                id=str(b.get("id", "")), name=str(b.get("name", "")), arguments=b.get("input", {})
+            )
             for b in blocks
             if b.get("type") == "tool_use"
         ]
@@ -103,6 +105,4 @@ class ClaudeModel(ModelProvider):
         price_in, price_out = _PRICES.get(self._model, (0.0, 0.0))
         # Cache reads are billed at a fraction of input; treat as input here for a conservative est.
         billable_input = usage.input_tokens + usage.cache_creation_input_tokens
-        return (
-            billable_input / 1_000_000 * price_in + usage.output_tokens / 1_000_000 * price_out
-        )
+        return billable_input / 1_000_000 * price_in + usage.output_tokens / 1_000_000 * price_out

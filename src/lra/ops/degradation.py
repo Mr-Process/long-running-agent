@@ -42,6 +42,10 @@ def decide_safe_park(statuses: list[DependencyStatus]) -> SafeParkDecision:
     degraded = [s.name for s in statuses if s.health is not Health.OK and s.name in OPTIONAL]
     if down_critical:
         return SafeParkDecision(
-            park=True, reason=f"critical dependency down: {sorted(down_critical)}", degraded=degraded
+            park=True,
+            reason=f"critical dependency down: {sorted(down_critical)}",
+            degraded=degraded,
         )
-    return SafeParkDecision(park=False, reason="operational (some optionals degraded)", degraded=degraded)
+    return SafeParkDecision(
+        park=False, reason="operational (some optionals degraded)", degraded=degraded
+    )

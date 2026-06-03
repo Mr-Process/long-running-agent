@@ -37,8 +37,12 @@ def config() -> None:
 @app.command(name="run-local")
 def run_local(
     title: str = typer.Option(..., help="Mission title."),
-    item: list[str] = typer.Option(..., "--item", help="A checklist item description (repeatable)."),
-    workdir: str = typer.Option(".lra/workspaces/local", help="Workspace dir (becomes a git repo)."),
+    item: list[str] = typer.Option(
+        ..., "--item", help="A checklist item description (repeatable)."
+    ),
+    workdir: str = typer.Option(
+        ".lra/workspaces/local", help="Workspace dir (becomes a git repo)."
+    ),
     description: str = typer.Option("", help="Mission description."),
 ) -> None:
     """Run a mission locally (no Temporal) until complete / blocked / over-budget."""
@@ -65,9 +69,13 @@ def run_local(
 
 @app.command()
 def mission(
-    task: str = typer.Option(..., help="The mission / task description (the Planner decomposes it)."),
+    task: str = typer.Option(
+        ..., help="The mission / task description (the Planner decomposes it)."
+    ),
     title: str = typer.Option("mission", help="Mission title."),
-    workdir: str = typer.Option(".lra/workspaces/mission", help="Workspace dir (becomes a git repo)."),
+    workdir: str = typer.Option(
+        ".lra/workspaces/mission", help="Workspace dir (becomes a git repo)."
+    ),
 ) -> None:
     """Plan a task into a checklist, then run it locally to completion."""
     import asyncio
@@ -91,21 +99,20 @@ def orchestrate(
     """Plan, then run the FULL multi-agent org (research fan-out + Lead + review) locally."""
     import asyncio
 
+    from lra.agent.runner import MissionSummary
     from lra.agents.orchestrator import Orchestrator
     from lra.agents.planner import Planner
     from lra.model import build_provider
 
-    async def _run() -> object:
+    async def _run() -> MissionSummary:
         checklist = await Planner(build_provider()).plan(title=title, description=task)
         return await Orchestrator().run_mission(
             workdir=workdir, title=title, description=task, checklist=checklist
         )
 
     summary = asyncio.run(_run())
-    typer.echo(f"mission: {summary.stopped_reason}")  # type: ignore[attr-defined]
-    typer.echo(  # type: ignore[attr-defined]
-        f"items {summary.items_done}/{summary.items_total}  cycles {summary.cycles}"
-    )
+    typer.echo(f"mission: {summary.stopped_reason}")
+    typer.echo(f"items {summary.items_done}/{summary.items_total}  cycles {summary.cycles}")
 
 
 @app.command()
@@ -122,7 +129,9 @@ def worker() -> None:
 def mission_start(
     task: str = typer.Option(..., help="The mission / task description."),
     title: str = typer.Option("mission", help="Mission title."),
-    workdir: str = typer.Option(".lra/workspaces/durable", help="Workspace dir (becomes a git repo)."),
+    workdir: str = typer.Option(
+        ".lra/workspaces/durable", help="Workspace dir (becomes a git repo)."
+    ),
 ) -> None:
     """Plan + initialize the anchor, then start a durable MissionWorkflow on Temporal."""
     import asyncio
@@ -130,8 +139,8 @@ def mission_start(
     from lra.agents.planner import Planner
     from lra.config import get_settings
     from lra.durable.types import MissionInput
-    from lra.durable.workflows import MissionWorkflow
     from lra.durable.worker import connect_client
+    from lra.durable.workflows import MissionWorkflow
     from lra.ids import new_id
     from lra.model import build_provider
     from lra.state.mission_anchor import GitMissionAnchor

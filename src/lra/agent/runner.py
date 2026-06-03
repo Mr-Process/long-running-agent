@@ -59,7 +59,9 @@ async def run_mission_local(
     configure_logging()
     recorder = TraceRecorder()
     ledger = CostLedger()
-    governor = BudgetGovernor(ceiling_usd=settings.budget_usd_ceiling, max_cycles=settings.max_cycles)
+    governor = BudgetGovernor(
+        ceiling_usd=settings.budget_usd_ceiling, max_cycles=settings.max_cycles
+    )
     loop_detector = LoopDetector(threshold=settings.stall_limit)
 
     anchor = GitMissionAnchor(workdir)

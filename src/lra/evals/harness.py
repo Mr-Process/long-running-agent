@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from lra.agents.judge import AgentAsJudge
 from lra.contracts.model import ModelProvider
 
 
@@ -44,6 +43,9 @@ class EvalReport:
 
 async def run_eval_suite(*, model: ModelProvider, cases: list[EvalCase]) -> EvalReport:
     """Judge each case and aggregate into a report (pass rate + mean score)."""
+    # Imported lazily to avoid an import cycle (agents -> evals.harness -> agents.judge).
+    from lra.agents.judge import AgentAsJudge
+
     judge = AgentAsJudge(model)
     results: list[EvalCaseResult] = []
     for case in cases:

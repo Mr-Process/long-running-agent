@@ -64,7 +64,10 @@ async def test_openai_compat_parses_tool_calls() -> None:
                         "message": {
                             "content": None,
                             "tool_calls": [
-                                {"id": "t1", "function": {"name": "search", "arguments": '{"q": "x"}'}}
+                                {
+                                    "id": "t1",
+                                    "function": {"name": "search", "arguments": '{"q": "x"}'},
+                                }
                             ],
                         },
                         "finish_reason": "tool_calls",

@@ -54,7 +54,7 @@ class AllowListDispatcher:
 
         try:
             return await tool.run(call.arguments, ctx)
-        except Exception as exc:  # noqa: BLE001 - a tool failure must never crash the agent loop
+        except Exception as exc:
             return ToolResult.failure(f"{type(exc).__name__}: {exc}")
 
 

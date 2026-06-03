@@ -25,15 +25,26 @@ def register(artifact: str, from_version: int) -> Callable[[Migrator], Migrator]
     return decorator
 
 
+def _as_int(value: object, default: int) -> int:
+    """Coerce a JSON-ish value to a positive int, falling back to ``default``."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value or default
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value) or default
+    return default
+
+
 def migrate(artifact: str, data: dict[str, object], *, target_version: int) -> dict[str, object]:
     """Apply registered migrators until ``data`` reaches ``target_version``."""
-    version = int(data.get("schema_version", 1) or 1)
+    version = _as_int(data.get("schema_version", 1), 1)
     while version < target_version:
         fn = _MIGRATORS.get((artifact, version))
         if fn is None:
             raise ValueError(f"no migrator registered for {artifact!r} v{version}")
         data = fn(data)
-        new_version = int(data.get("schema_version", version + 1) or version + 1)
+        new_version = _as_int(data.get("schema_version", version + 1), version + 1)
         if new_version <= version:
             raise ValueError(f"migrator for {artifact!r} v{version} did not advance the version")
         version = new_version

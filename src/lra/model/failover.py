@@ -30,7 +30,7 @@ class FailoverModel(ModelProvider):
         for provider in self._providers:
             try:
                 return await provider.complete(messages, tools=tools, max_tokens=max_tokens)
-            except Exception as exc:  # noqa: BLE001 - any failure means try the next provider
+            except Exception as exc:
                 last_error = exc
         raise last_error if last_error is not None else RuntimeError("no providers")
 

@@ -59,7 +59,6 @@ async def test_egress_allowed_when_enabled(tmp_path: Path) -> None:
     dispatcher = AllowListDispatcher(
         [*default_local_tools(), WebSearchTool(api_key="unused")], allow_egress=True
     )
-    ctx = await _ctx(tmp_path)
     # Permitted now, so it reaches the tool; the spec is advertised.
     assert any(spec.name == "web_search" for spec in dispatcher.specs())
 

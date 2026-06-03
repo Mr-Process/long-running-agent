@@ -47,6 +47,14 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+# E501 (line length) is enforced by the formatter; it only fires here on unbreakable
+# string/comment lines, so we let the formatter own width. UP042 is ignored because these
+# enums intentionally subclass (str, Enum).
+ignore = ["E501", "UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+# typer requires typer.Option(...) as the default value of CLI parameters (B008).
+"src/lra/cli/main.py" = ["B008"]
 
 [tool.mypy]
 python_version = "3.12"

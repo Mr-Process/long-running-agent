@@ -9,7 +9,6 @@ returned from cache (not re-executed, not re-billed), and the loop continues exa
 
 from __future__ import annotations
 
-import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
@@ -135,7 +134,7 @@ class MissionWorkflow:
                 lambda: self._pending_decision is not None,
                 timeout=timedelta(seconds=timeout_seconds),
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._status = STATUS_RUNNING
             return default_action
         decision = self._pending_decision or default_action

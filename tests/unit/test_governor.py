@@ -9,8 +9,12 @@ from lra.governor.governor import BudgetGovernor, LoopDetector
 
 def test_cost_ledger_totals() -> None:
     ledger = CostLedger()
-    ledger.record(cycle_id="c1", usage=Usage(input_tokens=100, output_tokens=50, model="m"), usd=0.5)
-    ledger.record(cycle_id="c2", usage=Usage(input_tokens=200, output_tokens=20, model="m"), usd=1.5)
+    ledger.record(
+        cycle_id="c1", usage=Usage(input_tokens=100, output_tokens=50, model="m"), usd=0.5
+    )
+    ledger.record(
+        cycle_id="c2", usage=Usage(input_tokens=200, output_tokens=20, model="m"), usd=1.5
+    )
     assert ledger.total_usd == 2.0
     assert ledger.total_input_tokens == 300
     assert ledger.total_output_tokens == 70

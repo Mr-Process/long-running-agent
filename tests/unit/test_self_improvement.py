@@ -15,9 +15,7 @@ from lra.model.stub import StubModel
 def test_task_ledger_tracks_open_tickets() -> None:
     ledger = TaskLedger()
     ledger.upsert(Ticket(id="t1", contract=TaskContract(objective="a")))
-    ledger.upsert(
-        Ticket(id="t2", contract=TaskContract(objective="b"), status=TicketStatus.DONE)
-    )
+    ledger.upsert(Ticket(id="t2", contract=TaskContract(objective="b"), status=TicketStatus.DONE))
     assert [t.id for t in ledger.open_tickets()] == ["t1"]
 
 

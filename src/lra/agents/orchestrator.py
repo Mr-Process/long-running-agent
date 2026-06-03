@@ -148,7 +148,7 @@ class Orchestrator:
                 reflection = await reflect_on_failure(
                     model=lead_model,
                     item_description=item.description,
-                    failure_summary=outcome.note or "verification failed",
+                    failure_summary=f"{item.id} failed verification after {outcome.turns} turns",
                 )
                 reflections[item.id] = f"\nReflection on {item.id}: {reflection}\n"
                 recorder.record("reflection", mission_id=mission_id, item=item.id)

@@ -48,9 +48,7 @@ async def _execute_cycle(inp: CycleInput) -> CycleResult:
         verifier=DeterministicVerifier(),
         anchor=anchor,
     )
-    checks = [
-        Check(name=(cmd[0] if cmd else "check"), command=cmd) for cmd in inp.check_commands
-    ]
+    checks = [Check(name=(cmd[0] if cmd else "check"), command=cmd) for cmd in inp.check_commands]
     anchor_text = snapshot.progress_summary or f"Mission {inp.mission_id}"
     try:
         outcome = await loop.run_cycle(

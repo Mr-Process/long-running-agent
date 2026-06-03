@@ -117,9 +117,7 @@ class GitMissionAnchor:
 
     # --- helpers ---------------------------------------------------------------------
     def _write_checklist(self, checklist: Checklist) -> None:
-        self._path(CHECKLIST_FILE).write_text(
-            checklist.model_dump_json(indent=2), encoding="utf-8"
-        )
+        self._path(CHECKLIST_FILE).write_text(checklist.model_dump_json(indent=2), encoding="utf-8")
 
     def _read_checklist(self) -> Checklist:
         path = self._path(CHECKLIST_FILE)

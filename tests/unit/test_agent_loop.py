@@ -60,7 +60,9 @@ async def test_agent_loop_uses_tool_then_completes(tmp_path: Path) -> None:
     )
     model = StubModel(
         script=[
-            TurnResult(text='{"tool": "write_file", "arguments": {"path": "out.txt", "content": "hello"}}'),
+            TurnResult(
+                text='{"tool": "write_file", "arguments": {"path": "out.txt", "content": "hello"}}'
+            ),
             TurnResult(text='{"done": true, "summary": "wrote out.txt"}'),
         ]
     )

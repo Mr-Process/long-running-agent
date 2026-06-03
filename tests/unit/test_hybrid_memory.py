@@ -16,7 +16,9 @@ from lra.model.stub import StubModel
 
 def _records() -> list[MemoryRecord]:
     return [
-        MemoryRecord(id="1", kind="semantic", text="postgres database with pgvector for embeddings"),
+        MemoryRecord(
+            id="1", kind="semantic", text="postgres database with pgvector for embeddings"
+        ),
         MemoryRecord(id="2", kind="semantic", text="react frontend written in typescript"),
         MemoryRecord(id="3", kind="semantic", text="temporal workflow durable execution spine"),
     ]

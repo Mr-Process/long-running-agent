@@ -31,9 +31,7 @@ class DeterministicVerifier:
             )
         # The gate requires every GATING check to pass; advisory checks are recorded only.
         all_green = all(
-            result.passed
-            for check, result in zip(checks, results, strict=True)
-            if check.gating
+            result.passed for check, result in zip(checks, results, strict=True) if check.gating
         )
         return VerificationResult(all_green=all_green, results=results)
 

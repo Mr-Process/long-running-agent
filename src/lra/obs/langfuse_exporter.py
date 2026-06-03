@@ -15,7 +15,9 @@ from lra.config import Settings, get_settings
 def build_langfuse(settings: Settings | None = None) -> Any | None:
     """Construct a Langfuse client, or ``None`` if not configured / not installed."""
     settings = settings or get_settings()
-    if not (settings.langfuse_host and settings.langfuse_public_key and settings.langfuse_secret_key):
+    if not (
+        settings.langfuse_host and settings.langfuse_public_key and settings.langfuse_secret_key
+    ):
         return None
     try:
         from langfuse import Langfuse

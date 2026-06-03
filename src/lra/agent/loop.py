@@ -16,7 +16,7 @@ from lra.agent.prompt import build_messages
 from lra.contracts.model import ModelMessage, ModelProvider, ToolCall
 from lra.contracts.state import Checkpoint, EventRecord
 from lra.contracts.tools import ToolContext, ToolDispatcher
-from lra.contracts.verify import Check, Verifier, VerificationResult
+from lra.contracts.verify import Check, VerificationResult, Verifier
 from lra.governor.cost import CostLedger
 from lra.obs.events import TraceRecorder
 from lra.state.mission_anchor import GitMissionAnchor
@@ -168,7 +168,9 @@ class AgentLoop:
             if checks
             else VerificationResult(all_green=True)
         )
-        head = await self._checkpoint(cycle_id, item.id, item.description, verification, checks, tool_calls)
+        head = await self._checkpoint(
+            cycle_id, item.id, item.description, verification, checks, tool_calls
+        )
         self._emit(
             "checkpoint", mission_id, cycle_id, head_sha=head, verified=verification.all_green
         )

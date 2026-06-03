@@ -28,7 +28,10 @@ async def research_fanout(
     role = role or ROLES["researcher"]
     agents = [SubAgent(role=role, model=model, dispatcher=dispatcher) for _ in queries]
     results = await asyncio.gather(
-        *(agent.run(objective=query, ctx=ctx) for agent, query in zip(agents, queries, strict=True)),
+        *(
+            agent.run(objective=query, ctx=ctx)
+            for agent, query in zip(agents, queries, strict=True)
+        ),
         return_exceptions=True,
     )
     return [r for r in results if isinstance(r, SubAgentResult)]
