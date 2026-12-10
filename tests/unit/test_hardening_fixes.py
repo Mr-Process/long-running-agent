@@ -282,9 +282,7 @@ def test_conflicting_state_is_clean_otherwise(
 ) -> None:
     git_dir = tmp_path / ".git"
     git_dir.mkdir()
-    monkeypatch.setattr(
-        git_ops, "run_git", _fake_git(git_dir, tracked="a.txt", untracked="b.txt")
-    )
+    monkeypatch.setattr(git_ops, "run_git", _fake_git(git_dir, tracked="a.txt", untracked="b.txt"))
     assert git_ops.conflicting_state(tmp_path) == []
 
 

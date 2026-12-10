@@ -15,6 +15,7 @@ import tarfile
 from pathlib import PurePosixPath
 
 import docker
+from docker.models.containers import Container
 
 from lra.contracts.sandbox import ExecResult, Sandbox, SandboxSession, Snapshot
 
@@ -30,7 +31,7 @@ def _container_path(relpath: str) -> PurePosixPath:
 
 
 class DockerSandboxSession(SandboxSession):
-    def __init__(self, container: object, workdir: str = _WORKDIR) -> None:
+    def __init__(self, container: Container, workdir: str = _WORKDIR) -> None:
         self._container = container
         self.workdir = workdir
 
@@ -43,7 +44,7 @@ class DockerSandboxSession(SandboxSession):
         env: dict[str, str] | None = None,
     ) -> ExecResult:
         def _run() -> ExecResult:
-            result = self._container.exec_run(  # type: ignore[attr-defined]
+            result = self._container.exec_run(
                 cmd=argv, workdir=cwd or self.workdir, environment=env or {}, demux=True
             )
             stdout_b, stderr_b = (
@@ -66,7 +67,7 @@ class DockerSandboxSession(SandboxSession):
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode="w") as tar:
                 tar.addfile(info, io.BytesIO(data))
-            container = self._container  # type: ignore[attr-defined]
+            container = self._container
             container.exec_run(cmd=["mkdir", "-p", str(target.parent)])
             container.put_archive(str(target.parent), stream.getvalue())
 
@@ -75,7 +76,7 @@ class DockerSandboxSession(SandboxSession):
     async def read_file(self, relpath: str) -> str:
         def _read() -> str:
             target = _container_path(relpath)
-            container = self._container  # type: ignore[attr-defined]
+            container = self._container
             result = container.exec_run(cmd=["cat", str(target)])
             if result.exit_code != 0:
                 raise OSError(f"cannot read {relpath!r} in container")
@@ -85,8 +86,8 @@ class DockerSandboxSession(SandboxSession):
 
     async def close(self) -> None:
         def _stop() -> None:
-            self._container.stop(timeout=5)  # type: ignore[attr-defined]
-            self._container.remove(force=True)  # type: ignore[attr-defined]
+            self._container.stop(timeout=5)
+            self._container.remove(force=True)
 
         await asyncio.to_thread(_stop)
 
@@ -105,7 +106,7 @@ class DockerSandbox(Sandbox):
         host_workdir = os.path.abspath(workdir)
         os.makedirs(host_workdir, exist_ok=True)
 
-        def _start() -> object:
+        def _start() -> Container:
             container = self._client.containers.run(
                 image,
                 command="sleep infinity",
@@ -124,7 +125,7 @@ class DockerSandbox(Sandbox):
         assert isinstance(session, DockerSandboxSession)
 
         def _commit() -> str:
-            image = session._container.commit()  # type: ignore[attr-defined]
+            image = session._container.commit()
             return str(image.id)
 
         snapshot_id = await asyncio.to_thread(_commit)
