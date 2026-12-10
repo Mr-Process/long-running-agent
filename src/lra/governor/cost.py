@@ -35,7 +35,9 @@ class CostLedger(BaseModel):
     total_usd: float = 0.0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    turns_seen: int = 0
     cycles_seen: int = 0
+    last_cycle_id: str = ""
 
     def record(self, *, cycle_id: str, usage: Usage, usd: float) -> CostEntry:
         entry = CostEntry(
@@ -49,11 +51,20 @@ class CostLedger(BaseModel):
         self.total_usd += usd
         self.total_input_tokens += usage.input_tokens
         self.total_output_tokens += usage.output_tokens
-        self.cycles_seen += 1
+        self.turns_seen += 1
+        # A cycle is many turns; counting records as cycles under-projected the next cycle's cost
+        # (the governor's estimate) by the number of turns per cycle, so track distinct ids.
+        if cycle_id != self.last_cycle_id:
+            self.cycles_seen += 1
+            self.last_cycle_id = cycle_id
         if len(self.entries) > self.max_entries > 0:
             del self.entries[: len(self.entries) - self.max_entries]
         return entry
 
+    def mean_usd_per_turn(self) -> float:
+        """Average spend per model turn."""
+        return self.total_usd / self.turns_seen if self.turns_seen else 0.0
+
     def mean_usd_per_cycle(self) -> float:
-        """Average spend per recorded turn (turns ≈ ledger records, across evictions)."""
+        """Average spend per cycle (the unit the budget governor authorizes)."""
         return self.total_usd / self.cycles_seen if self.cycles_seen else 0.0

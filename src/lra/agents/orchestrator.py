@@ -73,9 +73,9 @@ class Orchestrator:
 
         anchor = GitMissionAnchor(workdir)
         await anchor.initialize(title=title, description=description, items=checklist)
-        session = await build_sandbox(settings, allow_insecure_local=allow_insecure_local).open(
-            workdir=workdir
-        )
+        session = await build_sandbox(
+            settings, allow_insecure_local=allow_insecure_local, allow_egress=allow_egress
+        ).open(workdir=workdir)
 
         lead_model = model_for_role("lead", settings)
         research_model = model_for_role("researcher", settings)

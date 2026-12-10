@@ -31,6 +31,9 @@ def _container_path(relpath: str) -> PurePosixPath:
 
 
 class DockerSandboxSession(SandboxSession):
+    # Marker: verification must run inside this container, not on the host (see lra.verify).
+    is_sandboxed = True
+
     def __init__(self, container: Container, workdir: str = _WORKDIR) -> None:
         self._container = container
         self.workdir = workdir
@@ -56,7 +59,24 @@ class DockerSandboxSession(SandboxSession):
                 stderr=(stderr_b or b"").decode("utf-8", errors="replace"),
             )
 
-        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout_s)
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout_s)
+        except TimeoutError:
+            # The docker client call is blocking in a thread and cannot be cancelled, so kill the
+            # in-container process explicitly; otherwise it runs on unbounded after we report it.
+            await asyncio.to_thread(self._kill_stragglers)
+            return ExecResult(exit_code=-1, stdout="", stderr="[timed out]", timed_out=True)
+
+    def _kill_stragglers(self) -> None:
+        """Kill whatever is still running in the container after a timed-out exec.
+
+        A restart is the only reliable way to stop a blocked exec: the docker client call runs in a
+        thread that cannot be cancelled, so signalling one pid would leave children running.
+        """
+        try:
+            self._container.restart(timeout=1)
+        except Exception:  # pragma: no cover - best effort, container may be gone
+            pass
 
     async def write_file(self, relpath: str, content: str) -> None:
         def _write() -> None:
@@ -93,9 +113,10 @@ class DockerSandboxSession(SandboxSession):
 
 
 class DockerSandbox(Sandbox):
-    def __init__(self, image: str = "python:3.12-slim") -> None:
+    def __init__(self, image: str = "python:3.12-slim", *, allow_egress: bool = False) -> None:
         self.name = "docker"
         self._image = image
+        self._allow_egress = allow_egress
         self._client = docker.from_env()
 
     async def open(self, *, workdir: str, snapshot_id: str | None = None) -> SandboxSession:
@@ -107,12 +128,20 @@ class DockerSandbox(Sandbox):
         os.makedirs(host_workdir, exist_ok=True)
 
         def _start() -> Container:
+            # Network is OFF unless the caller opted into egress: the dispatcher gates egress tools,
+            # but ``run_command`` takes an arbitrary argv (curl, pip install, a raw socket), so the
+            # gate has to also exist at the container boundary. CIS Docker benchmark default-sec.
             container = self._client.containers.run(
                 image,
                 command="sleep infinity",
                 detach=True,
                 working_dir=_WORKDIR,
                 volumes={host_workdir: {"bind": _WORKDIR, "mode": "rw"}},
+                network_disabled=not self._allow_egress,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges"],
+                mem_limit="2g",
+                pids_limit=512,
                 tty=False,
             )
             container.exec_run(cmd=["mkdir", "-p", _WORKDIR])

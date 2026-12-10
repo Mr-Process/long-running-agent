@@ -49,6 +49,11 @@ def run_local(
         "--insecure-local",
         help="Run model-generated commands on THIS host instead of in a container. Dangerous.",
     ),
+    allow_egress: bool = typer.Option(
+        False,
+        "--allow-egress",
+        help="Give the sandbox network access and permit egress tools (default: none).",
+    ),
 ) -> None:
     """Run a mission locally (no Temporal) until complete / blocked / over-budget."""
     import asyncio
@@ -66,6 +71,7 @@ def run_local(
             description=description,
             checklist=checklist,
             allow_insecure_local=insecure_local,
+            allow_egress=allow_egress,
         )
     )
     typer.echo(f"mission {summary.mission_id}: {summary.stopped_reason}")
@@ -90,6 +96,11 @@ def mission(
         "--insecure-local",
         help="Run model-generated commands on THIS host instead of in a container. Dangerous.",
     ),
+    allow_egress: bool = typer.Option(
+        False,
+        "--allow-egress",
+        help="Give the sandbox network access and permit egress tools (default: none).",
+    ),
 ) -> None:
     """Plan a task into a checklist, then run it locally to completion."""
     import asyncio
@@ -102,6 +113,7 @@ def mission(
             title=title,
             task=task,
             allow_insecure_local=insecure_local,
+            allow_egress=allow_egress,
         )
     )
     typer.echo(f"mission {summary.mission_id}: {summary.stopped_reason}")
@@ -121,6 +133,11 @@ def orchestrate(
         "--insecure-local",
         help="Run model-generated commands on THIS host instead of in a container. Dangerous.",
     ),
+    allow_egress: bool = typer.Option(
+        False,
+        "--allow-egress",
+        help="Give the sandbox network access and permit egress tools (default: none).",
+    ),
 ) -> None:
     """Plan, then run the FULL multi-agent org (research fan-out + Lead + review) locally."""
     import asyncio
@@ -138,6 +155,7 @@ def orchestrate(
             description=task,
             checklist=checklist,
             allow_insecure_local=insecure_local,
+            allow_egress=allow_egress,
         )
 
     summary = asyncio.run(_run())

@@ -67,7 +67,12 @@ class TraceRecorder:
         self._dropped = 0
         self._stream_error: str | None = None
         if self.trace_path is not None:
-            self.trace_path.parent.mkdir(parents=True, exist_ok=True)
+            # A trace is observability, not correctness: an unwritable path must not kill a mission.
+            try:
+                self.trace_path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:  # pragma: no cover - depends on the filesystem
+                self._stream_error = f"cannot create trace dir {self.trace_path.parent}: {exc}"
+                self._log.warning(self._stream_error)
 
     def record(
         self, kind: str, *, mission_id: str, cycle_id: str = "", **data: object

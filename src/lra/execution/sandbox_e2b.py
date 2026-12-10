@@ -11,11 +11,15 @@ from __future__ import annotations
 import shlex
 
 from lra.contracts.sandbox import ExecResult, Sandbox, SandboxSession, Snapshot
+from lra.execution.paths import resolve_within
 
 _WORKDIR = "/home/user/workspace"
 
 
 class E2BSandboxSession(SandboxSession):
+    # Marker: verification must run inside the microVM, not on the host.
+    is_sandboxed = True
+
     def __init__(self, sandbox: object, workdir: str = _WORKDIR) -> None:
         self._sbx = sandbox
         self.workdir = workdir
@@ -39,10 +43,12 @@ class E2BSandboxSession(SandboxSession):
         )
 
     async def write_file(self, relpath: str, content: str) -> None:
-        await self._sbx.files.write(f"{self.workdir}/{relpath}", content)  # type: ignore[attr-defined]
+        target = resolve_within(self.workdir, relpath).as_posix()
+        await self._sbx.files.write(target, content)  # type: ignore[attr-defined]
 
     async def read_file(self, relpath: str) -> str:
-        data = await self._sbx.files.read(f"{self.workdir}/{relpath}")  # type: ignore[attr-defined]
+        target = resolve_within(self.workdir, relpath).as_posix()
+        data = await self._sbx.files.read(target)  # type: ignore[attr-defined]
         return str(data)
 
     async def close(self) -> None:

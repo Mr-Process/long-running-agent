@@ -222,7 +222,7 @@ class AgentLoop:
             )
 
         verification = (
-            await self._verifier.verify(ctx.session.workdir, checks)
+            await self._verifier.verify(ctx.session.workdir, checks, ctx.session)
             if checks
             else VerificationResult(all_green=True)
         )

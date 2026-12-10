@@ -75,9 +75,9 @@ async def run_mission_local(
     anchor = GitMissionAnchor(workdir)
     await anchor.initialize(title=title, description=description, items=checklist)
 
-    session = await build_sandbox(settings, allow_insecure_local=allow_insecure_local).open(
-        workdir=workdir
-    )
+    session = await build_sandbox(
+        settings, allow_insecure_local=allow_insecure_local, allow_egress=allow_egress
+    ).open(workdir=workdir)
     dispatcher = AllowListDispatcher(default_local_tools(), allow_egress=allow_egress)
     loop = AgentLoop(
         model=build_provider(settings),

@@ -25,7 +25,10 @@ class SandboxUnavailableError(RuntimeError):
 
 
 def build_sandbox(
-    settings: Settings | None = None, *, allow_insecure_local: bool | None = None
+    settings: Settings | None = None,
+    *,
+    allow_insecure_local: bool | None = None,
+    allow_egress: bool = False,
 ) -> Sandbox:
     """Return the sandbox for a mission, enforcing containerization unless explicitly waived."""
     settings = settings or get_settings()
@@ -42,7 +45,7 @@ def build_sandbox(
             "(`uv sync --extra sandbox`) or pass --insecure-local to run on the host"
         ) from exc
     try:
-        return DockerSandbox(image=settings.sandbox_image)
+        return DockerSandbox(image=settings.sandbox_image, allow_egress=allow_egress)
     except Exception as exc:  # pragma: no cover - depends on the local daemon
         raise SandboxUnavailableError(
             f"cannot reach the Docker daemon ({exc}); start it, or pass --insecure-local to run "
