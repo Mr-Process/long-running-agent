@@ -82,8 +82,9 @@ async def test_local_exec_does_not_leak_secrets(
 
 def test_docker_sandbox_passes_network_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a daemon: assert the flag really reaches ``containers.run``."""
-    from lra.execution import sandbox_docker
-
+    sandbox_docker = pytest.importorskip(
+        "lra.execution.sandbox_docker", reason="needs the optional 'sandbox' extra"
+    )
     captured: dict[str, object] = {}
 
     class _FakeContainer:
@@ -254,14 +255,11 @@ async def test_e2b_session_refuses_paths_outside_the_workspace() -> None:
         async def read(self, path: str) -> str:
             return "x"
 
-    class _Sbx:
+    class _Sandbox:
         def __init__(self) -> None:
             self.files = _Files()
 
-    class _Killable(_Sbx):
-        async def kill(self) -> None: ...
-
-    sandbox = _Killable()
+    sandbox = _Sandbox()
     session = E2BSandboxSession(sandbox)
 
     with pytest.raises(PathEscapeError):
