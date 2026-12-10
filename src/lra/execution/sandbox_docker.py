@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import tarfile
 from pathlib import PurePosixPath
 
@@ -18,6 +19,14 @@ import docker
 from lra.contracts.sandbox import ExecResult, Sandbox, SandboxSession, Snapshot
 
 _WORKDIR = "/workspace"
+
+
+def _container_path(relpath: str) -> PurePosixPath:
+    """Resolve a model-supplied path inside the container workspace, refusing escapes."""
+    candidate = PurePosixPath(relpath)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        raise ValueError(f"path {relpath!r} is outside the workspace root")
+    return PurePosixPath(_WORKDIR) / candidate
 
 
 class DockerSandboxSession(SandboxSession):
@@ -46,26 +55,28 @@ class DockerSandboxSession(SandboxSession):
                 stderr=(stderr_b or b"").decode("utf-8", errors="replace"),
             )
 
-        return await asyncio.to_thread(_run)
+        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout_s)
 
     async def write_file(self, relpath: str, content: str) -> None:
         def _write() -> None:
             data = content.encode("utf-8")
-            target = PurePosixPath(self.workdir) / relpath
+            target = _container_path(relpath)
             info = tarfile.TarInfo(name=target.name)
             info.size = len(data)
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode="w") as tar:
                 tar.addfile(info, io.BytesIO(data))
-            self._container.exec_run(cmd=["mkdir", "-p", str(target.parent)])  # type: ignore[attr-defined]
-            self._container.put_archive(str(target.parent), stream.getvalue())  # type: ignore[attr-defined]
+            container = self._container  # type: ignore[attr-defined]
+            container.exec_run(cmd=["mkdir", "-p", str(target.parent)])
+            container.put_archive(str(target.parent), stream.getvalue())
 
         await asyncio.to_thread(_write)
 
     async def read_file(self, relpath: str) -> str:
         def _read() -> str:
-            target = PurePosixPath(self.workdir) / relpath
-            result = self._container.exec_run(cmd=["cat", str(target)])  # type: ignore[attr-defined]
+            target = _container_path(relpath)
+            container = self._container  # type: ignore[attr-defined]
+            result = container.exec_run(cmd=["cat", str(target)])
             if result.exit_code != 0:
                 raise OSError(f"cannot read {relpath!r} in container")
             return bytes(result.output).decode("utf-8", errors="replace")
@@ -88,6 +99,11 @@ class DockerSandbox(Sandbox):
 
     async def open(self, *, workdir: str, snapshot_id: str | None = None) -> SandboxSession:
         image = snapshot_id or self._image
+        # Bind-mount ONLY the mission workspace: the container sees the anchor/git history it must
+        # work on and nothing else of the host. Without this the container's /workspace is empty
+        # and the agent would be isolated from its own repo.
+        host_workdir = os.path.abspath(workdir)
+        os.makedirs(host_workdir, exist_ok=True)
 
         def _start() -> object:
             container = self._client.containers.run(
@@ -95,6 +111,7 @@ class DockerSandbox(Sandbox):
                 command="sleep infinity",
                 detach=True,
                 working_dir=_WORKDIR,
+                volumes={host_workdir: {"bind": _WORKDIR, "mode": "rw"}},
                 tty=False,
             )
             container.exec_run(cmd=["mkdir", "-p", _WORKDIR])

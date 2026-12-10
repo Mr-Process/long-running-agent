@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lra.contracts.model import Usage
 from lra.governor.cost import CostLedger
 from lra.governor.governor import BudgetGovernor, LoopDetector
@@ -19,6 +21,20 @@ def test_cost_ledger_totals() -> None:
     assert ledger.total_input_tokens == 300
     assert ledger.total_output_tokens == 70
     assert ledger.mean_usd_per_cycle() == 1.0
+
+
+def test_cost_ledger_bounds_memory_but_keeps_exact_totals() -> None:
+    """A thousand-cycle mission must not retain a thousand entries; totals stay exact."""
+    ledger = CostLedger(max_entries=10)
+    for i in range(250):
+        ledger.record(
+            cycle_id=f"c{i}", usage=Usage(input_tokens=1, output_tokens=1, model="m"), usd=0.01
+        )
+    assert len(ledger.entries) == 10  # bounded
+    assert ledger.entries[-1].cycle_id == "c249"  # newest kept
+    assert ledger.total_usd == pytest.approx(2.5)  # exact despite eviction
+    assert ledger.total_input_tokens == 250
+    assert ledger.mean_usd_per_cycle() == pytest.approx(0.01)
 
 
 def test_governor_allows_within_budget() -> None:
@@ -53,3 +69,14 @@ def test_loop_detector_trips_after_threshold() -> None:
     assert detector.observe("01:edit")  # third occurrence → looping
     detector.reset("01:edit")
     assert not detector.observe("01:edit")
+
+
+def test_loop_detector_ignores_cycles_that_changed_the_tree() -> None:
+    """Distinct commit shas must count as distinct signatures (real progress)."""
+    detector = LoopDetector(threshold=3)
+    for sha in ("aaa", "bbb", "ccc", "ddd"):
+        assert not detector.observe(f"01:blocked:{sha}")
+    # No progress at all: the same sha recurs and trips.
+    assert not detector.observe("01:blocked:same")
+    assert not detector.observe("01:blocked:same")
+    assert detector.observe("01:blocked:same")

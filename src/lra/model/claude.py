@@ -13,11 +13,13 @@ import httpx
 from lra.contracts.model import ModelMessage, ModelProvider, ToolCall, TurnResult, Usage
 
 # USD per 1M tokens (input, output). Update as pricing changes; only used for the cost ledger.
+# Unknown ids fall back to a conservative mid-tier price so a new model id never bills as $0.
 _PRICES: dict[str, tuple[float, float]] = {
-    "claude-opus-4-8": (15.0, 75.0),
+    "claude-opus-4-8": (5.0, 25.0),
     "claude-sonnet-4-6": (3.0, 15.0),
-    "claude-haiku-4-5-20251001": (1.0, 5.0),
+    "claude-haiku-4-5": (1.0, 5.0),
 }
+_FALLBACK_PRICE: tuple[float, float] = (5.0, 25.0)
 
 
 class ClaudeModel(ModelProvider):
@@ -102,7 +104,7 @@ class ClaudeModel(ModelProvider):
         )
 
     def estimate_cost_usd(self, usage: Usage) -> float:
-        price_in, price_out = _PRICES.get(self._model, (0.0, 0.0))
+        price_in, price_out = _PRICES.get(self._model, _FALLBACK_PRICE)
         # Cache reads are billed at a fraction of input; treat as input here for a conservative est.
         billable_input = usage.input_tokens + usage.cache_creation_input_tokens
         return billable_input / 1_000_000 * price_in + usage.output_tokens / 1_000_000 * price_out

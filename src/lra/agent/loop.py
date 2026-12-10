@@ -22,6 +22,7 @@ from lra.obs.events import TraceRecorder
 from lra.state.mission_anchor import GitMissionAnchor
 
 _OBSERVATION_CAP = 4000
+_MAX_UNPARSED_RETRIES = 2
 
 
 @dataclass
@@ -47,16 +48,51 @@ class CycleOutcome:
     turns: int
 
 
+def _json_candidates(text: str) -> list[str]:
+    """Yield balanced ``{...}`` substrings in order, honouring quotes and nested braces.
+
+    Scanning for balance beats ``find('{')``/``rfind('}')``: prose before or after the payload, or a
+    second object later in the reply, no longer breaks parsing, and a string containing braces
+    (a tool argument, say) is not mistaken for structure.
+    """
+    candidates: list[str] = []
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+            if depth == 0 and start != -1:
+                candidates.append(text[start : index + 1])
+                start = -1
+    return candidates
+
+
 def _extract_json(text: str) -> dict[str, object] | None:
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end < start:
-        return None
-    try:
-        parsed = json.loads(text[start : end + 1])
-    except ValueError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+    """Return the first balanced JSON object in ``text`` that parses, or None."""
+    for candidate in _json_candidates(text):
+        try:
+            parsed = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return None
 
 
 def parse_action(text: str, native_tool_calls: list[ToolCall]) -> Action:
@@ -66,7 +102,9 @@ def parse_action(text: str, native_tool_calls: list[ToolCall]) -> Action:
         return Action(tool=first.name, arguments=dict(first.arguments))
     obj = _extract_json(text)
     if obj is None:
-        return Action(done=True, summary=text[:200])
+        # A reply we cannot parse is NOT a completion signal: treating it as one silently ends the
+        # cycle with the item unverified. Surface it so the loop retries / a human can look.
+        return Action(done=False, summary=f"unparseable model reply: {text[:200]}")
     if obj.get("done") is True:
         return Action(done=True, summary=str(obj.get("summary", "")))
     tool = obj.get("tool")
@@ -74,7 +112,7 @@ def parse_action(text: str, native_tool_calls: list[ToolCall]) -> Action:
         raw_args = obj.get("arguments", {})
         arguments: dict[str, object] = raw_args if isinstance(raw_args, dict) else {}
         return Action(tool=tool, arguments=arguments)
-    return Action(done=True, summary=text[:200])
+    return Action(done=False, summary=f"no tool or done in reply: {text[:200]}")
 
 
 class AgentLoop:
@@ -132,6 +170,7 @@ class AgentLoop:
 
         tool_calls = 0
         turns = 0
+        unparsed = 0
         for turns in range(1, self._max_turns + 1):
             result = await self._model.complete(messages)
             if self._ledger is not None:
@@ -149,9 +188,28 @@ class AgentLoop:
             )
 
             action = parse_action(result.text, result.tool_calls)
-            if action.done or action.tool is None:
+            if action.done:
                 messages.append(ModelMessage(role="assistant", content=result.text))
                 break
+            if action.tool is None:
+                # Ask once more with the format spelled out instead of ending the cycle as if the
+                # item were finished; repeated nonsense is capped so we cannot spin forever.
+                unparsed += 1
+                self._emit("unparsed_reply", mission_id, cycle_id, attempt=unparsed)
+                messages.append(ModelMessage(role="assistant", content=result.text))
+                messages.append(
+                    ModelMessage(
+                        role="user",
+                        content=(
+                            "Your reply could not be parsed. Reply with EXACTLY ONE JSON object: "
+                            '{"tool": "<name>", "arguments": {...}} or {"done": true, '
+                            '"summary": "..."}'
+                        ),
+                    )
+                )
+                if unparsed >= _MAX_UNPARSED_RETRIES:
+                    break
+                continue
 
             call = ToolCall(id=f"{cycle_id}-{turns}", name=action.tool, arguments=action.arguments)
             tool_result = await self._dispatcher.dispatch(call, ctx)

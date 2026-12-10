@@ -78,7 +78,17 @@ def commit_all(cwd: str | Path, message: str) -> str:
 
     If there is nothing to commit, this is a no-op that returns the current HEAD (so callers
     can treat "checkpoint with no changes" as benign and idempotent).
+
+    Refuses to record a checkpoint that cannot be trusted as a restore point:
+
+    * a merge/rebase in progress would make ``git add -A`` sweep conflict state into the commit;
+    * an untracked file whose path is also tracked (case-folded collisions on macOS/Windows) would
+      commit the wrong bytes under a known name.
+
+    A refusal raises ``GitError`` rather than silently committing something a later resume would
+    read as authoritative progress.
     """
+    _assert_clean_checkpoint_state(cwd)
     run_git(cwd, "add", "-A")
     # `git commit` exits non-zero when the tree is clean; detect that and skip gracefully.
     proc = subprocess.run(
@@ -90,6 +100,38 @@ def commit_all(cwd: str | Path, message: str) -> str:
     if proc.returncode != 0 and "nothing to commit" not in (proc.stdout + proc.stderr).lower():
         raise GitError(f"git commit failed ({proc.returncode}): {proc.stderr.strip()}")
     return head_sha(cwd)
+
+
+def conflicting_state(cwd: str | Path) -> list[str]:
+    """Return human-readable reasons a checkpoint commit would be unsafe (empty when clean)."""
+    reasons: list[str] = []
+    git_dir = Path(run_git(cwd, "rev-parse", "--absolute-git-dir"))
+    for marker, label in (
+        ("MERGE_HEAD", "merge in progress"),
+        ("CHERRY_PICK_HEAD", "cherry-pick in progress"),
+        ("REVERT_HEAD", "revert in progress"),
+        ("rebase-merge", "rebase in progress"),
+        ("rebase-apply", "rebase/am in progress"),
+    ):
+        if (git_dir / marker).exists():
+            reasons.append(label)
+    for line in run_git(cwd, "ls-files", "--unmerged").splitlines():
+        if line.strip():
+            reasons.append("unmerged paths present")
+            break
+    tracked = {p.casefold() for p in run_git(cwd, "ls-files").splitlines() if p.strip()}
+    untracked = run_git(cwd, "ls-files", "--others", "--exclude-standard").splitlines()
+    colliding = sorted(p for p in (u.strip() for u in untracked) if p and p.casefold() in tracked)
+    if colliding:
+        reasons.append(f"untracked files collide with tracked paths: {', '.join(colliding[:5])}")
+    return reasons
+
+
+def _assert_clean_checkpoint_state(cwd: str | Path) -> None:
+    """Raise ``GitError`` if a checkpoint commit would capture an unsafe worktree state."""
+    reasons = conflicting_state(cwd)
+    if reasons:
+        raise GitError(f"refusing to checkpoint: {'; '.join(reasons)}")
 
 
 def list_branches(cwd: str | Path) -> list[str]:
