@@ -9,6 +9,7 @@ daemon); the contract matches ``LocalSandbox`` so the agent loop is unchanged.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import os
 import tarfile
@@ -62,21 +63,20 @@ class DockerSandboxSession(SandboxSession):
         try:
             return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout_s)
         except TimeoutError:
-            # The docker client call is blocking in a thread and cannot be cancelled, so kill the
-            # in-container process explicitly; otherwise it runs on unbounded after we report it.
+            # The docker client call blocks in a thread and cannot be cancelled, so stop the
+            # container: otherwise the command keeps running after we report a timeout.
             await asyncio.to_thread(self._kill_stragglers)
             return ExecResult(exit_code=-1, stdout="", stderr="[timed out]", timed_out=True)
 
     def _kill_stragglers(self) -> None:
-        """Kill whatever is still running in the container after a timed-out exec.
+        """Stop whatever is still running in the container after a timed-out exec.
 
         A restart is the only reliable way to stop a blocked exec: the docker client call runs in a
         thread that cannot be cancelled, so signalling one pid would leave children running.
         """
-        try:
+        # pragma: no cover - best effort: the container may already be gone
+        with contextlib.suppress(Exception):
             self._container.restart(timeout=1)
-        except Exception:  # pragma: no cover - best effort, container may be gone
-            pass
 
     async def write_file(self, relpath: str, content: str) -> None:
         def _write() -> None:
@@ -128,9 +128,9 @@ class DockerSandbox(Sandbox):
         os.makedirs(host_workdir, exist_ok=True)
 
         def _start() -> Container:
-            # Network is OFF unless the caller opted into egress: the dispatcher gates egress tools,
-            # but ``run_command`` takes an arbitrary argv (curl, pip install, a raw socket), so the
-            # gate has to also exist at the container boundary. CIS Docker benchmark default-sec.
+            # Network is OFF unless the caller opted into egress. The dispatcher gates egress
+            # *tools*, but ``run_command`` takes an arbitrary argv (curl, a raw socket), so the
+            # gate has to exist at the container boundary too.
             container = self._client.containers.run(
                 image,
                 command="sleep infinity",
