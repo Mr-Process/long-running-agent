@@ -57,7 +57,12 @@ class BudgetGovernor:
 
 
 class LoopDetector:
-    """Flags oscillation: the same (state, action) signature recurring too often."""
+    """Flags oscillation: the same (state, action) signature recurring too often.
+
+    The signature the runners use is ``item:blocked:<head_sha>``, so a slow item that keeps making
+    real progress (a new commit each cycle) is never mistaken for a loop, while a cycle that fails
+    verification without changing the tree trips after ``threshold`` attempts.
+    """
 
     def __init__(self, *, threshold: int = 3) -> None:
         self._threshold = threshold

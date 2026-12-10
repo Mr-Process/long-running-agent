@@ -16,7 +16,7 @@ from lra.contracts.tools import ToolContext
 from lra.contracts.verify import Check
 from lra.durable.types import CycleInput, CycleResult
 from lra.execution.dispatcher import AllowListDispatcher
-from lra.execution.sandbox_local import LocalSandbox
+from lra.execution.factory import build_sandbox
 from lra.execution.tools import default_local_tools
 from lra.model import build_provider
 from lra.state.mission_anchor import GitMissionAnchor
@@ -41,7 +41,7 @@ async def _execute_cycle(inp: CycleInput) -> CycleResult:
             note="nothing actionable",
         )
 
-    session = await LocalSandbox().open(workdir=inp.workdir)
+    session = await build_sandbox().open(workdir=inp.workdir)
     loop = AgentLoop(
         model=build_provider(),
         dispatcher=AllowListDispatcher(default_local_tools()),

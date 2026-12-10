@@ -9,19 +9,33 @@ daemon); the contract matches ``LocalSandbox`` so the agent loop is unchanged.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
+import os
 import tarfile
 from pathlib import PurePosixPath
 
 import docker
+from docker.models.containers import Container
 
 from lra.contracts.sandbox import ExecResult, Sandbox, SandboxSession, Snapshot
 
 _WORKDIR = "/workspace"
 
 
+def _container_path(relpath: str) -> PurePosixPath:
+    """Resolve a model-supplied path inside the container workspace, refusing escapes."""
+    candidate = PurePosixPath(relpath)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        raise ValueError(f"path {relpath!r} is outside the workspace root")
+    return PurePosixPath(_WORKDIR) / candidate
+
+
 class DockerSandboxSession(SandboxSession):
-    def __init__(self, container: object, workdir: str = _WORKDIR) -> None:
+    # Marker: verification must run inside this container, not on the host (see lra.verify).
+    is_sandboxed = True
+
+    def __init__(self, container: Container, workdir: str = _WORKDIR) -> None:
         self._container = container
         self.workdir = workdir
 
@@ -34,7 +48,7 @@ class DockerSandboxSession(SandboxSession):
         env: dict[str, str] | None = None,
     ) -> ExecResult:
         def _run() -> ExecResult:
-            result = self._container.exec_run(  # type: ignore[attr-defined]
+            result = self._container.exec_run(
                 cmd=argv, workdir=cwd or self.workdir, environment=env or {}, demux=True
             )
             stdout_b, stderr_b = (
@@ -46,26 +60,44 @@ class DockerSandboxSession(SandboxSession):
                 stderr=(stderr_b or b"").decode("utf-8", errors="replace"),
             )
 
-        return await asyncio.to_thread(_run)
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout_s)
+        except TimeoutError:
+            # The docker client call blocks in a thread and cannot be cancelled, so stop the
+            # container: otherwise the command keeps running after we report a timeout.
+            await asyncio.to_thread(self._kill_stragglers)
+            return ExecResult(exit_code=-1, stdout="", stderr="[timed out]", timed_out=True)
+
+    def _kill_stragglers(self) -> None:
+        """Stop whatever is still running in the container after a timed-out exec.
+
+        A restart is the only reliable way to stop a blocked exec: the docker client call runs in a
+        thread that cannot be cancelled, so signalling one pid would leave children running.
+        """
+        # pragma: no cover - best effort: the container may already be gone
+        with contextlib.suppress(Exception):
+            self._container.restart(timeout=1)
 
     async def write_file(self, relpath: str, content: str) -> None:
         def _write() -> None:
             data = content.encode("utf-8")
-            target = PurePosixPath(self.workdir) / relpath
+            target = _container_path(relpath)
             info = tarfile.TarInfo(name=target.name)
             info.size = len(data)
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode="w") as tar:
                 tar.addfile(info, io.BytesIO(data))
-            self._container.exec_run(cmd=["mkdir", "-p", str(target.parent)])  # type: ignore[attr-defined]
-            self._container.put_archive(str(target.parent), stream.getvalue())  # type: ignore[attr-defined]
+            container = self._container
+            container.exec_run(cmd=["mkdir", "-p", str(target.parent)])
+            container.put_archive(str(target.parent), stream.getvalue())
 
         await asyncio.to_thread(_write)
 
     async def read_file(self, relpath: str) -> str:
         def _read() -> str:
-            target = PurePosixPath(self.workdir) / relpath
-            result = self._container.exec_run(cmd=["cat", str(target)])  # type: ignore[attr-defined]
+            target = _container_path(relpath)
+            container = self._container
+            result = container.exec_run(cmd=["cat", str(target)])
             if result.exit_code != 0:
                 raise OSError(f"cannot read {relpath!r} in container")
             return bytes(result.output).decode("utf-8", errors="replace")
@@ -74,27 +106,42 @@ class DockerSandboxSession(SandboxSession):
 
     async def close(self) -> None:
         def _stop() -> None:
-            self._container.stop(timeout=5)  # type: ignore[attr-defined]
-            self._container.remove(force=True)  # type: ignore[attr-defined]
+            self._container.stop(timeout=5)
+            self._container.remove(force=True)
 
         await asyncio.to_thread(_stop)
 
 
 class DockerSandbox(Sandbox):
-    def __init__(self, image: str = "python:3.12-slim") -> None:
+    def __init__(self, image: str = "python:3.12-slim", *, allow_egress: bool = False) -> None:
         self.name = "docker"
         self._image = image
+        self._allow_egress = allow_egress
         self._client = docker.from_env()
 
     async def open(self, *, workdir: str, snapshot_id: str | None = None) -> SandboxSession:
         image = snapshot_id or self._image
+        # Bind-mount ONLY the mission workspace: the container sees the anchor/git history it must
+        # work on and nothing else of the host. Without this the container's /workspace is empty
+        # and the agent would be isolated from its own repo.
+        host_workdir = os.path.abspath(workdir)
+        os.makedirs(host_workdir, exist_ok=True)
 
-        def _start() -> object:
+        def _start() -> Container:
+            # Network is OFF unless the caller opted into egress. The dispatcher gates egress
+            # *tools*, but ``run_command`` takes an arbitrary argv (curl, a raw socket), so the
+            # gate has to exist at the container boundary too.
             container = self._client.containers.run(
                 image,
                 command="sleep infinity",
                 detach=True,
                 working_dir=_WORKDIR,
+                volumes={host_workdir: {"bind": _WORKDIR, "mode": "rw"}},
+                network_disabled=not self._allow_egress,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges"],
+                mem_limit="2g",
+                pids_limit=512,
                 tty=False,
             )
             container.exec_run(cmd=["mkdir", "-p", _WORKDIR])
@@ -107,7 +154,7 @@ class DockerSandbox(Sandbox):
         assert isinstance(session, DockerSandboxSession)
 
         def _commit() -> str:
-            image = session._container.commit()  # type: ignore[attr-defined]
+            image = session._container.commit()
             return str(image.id)
 
         snapshot_id = await asyncio.to_thread(_commit)

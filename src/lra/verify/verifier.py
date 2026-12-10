@@ -4,10 +4,15 @@ Runs each ``Check`` as a real subprocess in the work directory and aggregates ex
 ``VerificationResult``. This is exit-code ground truth, not an LLM's opinion — the single most
 important lever on long-horizon reliability (per-step errors compound, so every step is gated by
 a deterministic check). Advisory (non-gating) checks are recorded but never block.
+
+When the mission runs in a container/VM the checks run *inside that sandbox* (via
+``session.exec``): the artifact under test is the sandboxed workspace, and running the tests on the
+host instead would both test a different tree and hand a model-written test suite the host.
 """
 
 from __future__ import annotations
 
+from lra.contracts.sandbox import ExecResult, SandboxSession
 from lra.contracts.verify import Check, CheckResult, VerificationResult
 from lra.execution.proc import run_proc
 
@@ -18,10 +23,15 @@ class DeterministicVerifier:
     def __init__(self, *, default_timeout_s: int = 1200) -> None:
         self._timeout = default_timeout_s
 
-    async def verify(self, workdir: str, checks: list[Check]) -> VerificationResult:
+    async def verify(
+        self,
+        workdir: str,
+        checks: list[Check],
+        session: SandboxSession | None = None,
+    ) -> VerificationResult:
         results: list[CheckResult] = []
         for check in checks:
-            outcome = await run_proc(check.command, cwd=workdir, timeout_s=self._timeout)
+            outcome = await self._run(check.command, workdir, session)
             results.append(
                 CheckResult(
                     name=check.name,
@@ -34,6 +44,16 @@ class DeterministicVerifier:
             result.passed for check, result in zip(checks, results, strict=True) if check.gating
         )
         return VerificationResult(all_green=all_green, results=results)
+
+    async def _run(
+        self, command: list[str], workdir: str, session: SandboxSession | None
+    ) -> ExecResult:
+        # shortcut: only container/VM sessions advertise ``is_sandboxed``; a local session is the
+        # host by definition, so a host subprocess is the same thing there. Upgrade if a backend
+        # needs remote-but-untrusted execution.
+        if session is not None and getattr(session, "is_sandboxed", False):
+            return await session.exec(command, timeout_s=self._timeout)
+        return await run_proc(command, cwd=workdir, timeout_s=self._timeout)
 
 
 def default_python_checks() -> list[Check]:

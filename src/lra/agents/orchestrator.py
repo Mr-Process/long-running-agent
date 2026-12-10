@@ -24,7 +24,7 @@ from lra.contracts.state import Checklist
 from lra.contracts.tools import ToolContext
 from lra.contracts.verify import Check
 from lra.execution.dispatcher import AllowListDispatcher
-from lra.execution.sandbox_local import LocalSandbox
+from lra.execution.factory import build_sandbox
 from lra.execution.tools import default_local_tools
 from lra.governor.cost import CostLedger
 from lra.governor.governor import BudgetGovernor, LoopDetector
@@ -58,11 +58,14 @@ class Orchestrator:
         checklist: Checklist,
         checks: list[Check] | None = None,
         allow_egress: bool = False,
+        allow_insecure_local: bool | None = None,
     ) -> MissionSummary:
         settings = self._settings
         configure_logging()
-        recorder = TraceRecorder()
-        ledger = CostLedger()
+        recorder = TraceRecorder(
+            trace_path=f"{workdir}/.lra/trace.jsonl", max_events=settings.trace_max_events
+        )
+        ledger = CostLedger(max_entries=settings.cost_ledger_max_entries)
         governor = BudgetGovernor(
             ceiling_usd=settings.budget_usd_ceiling, max_cycles=settings.max_cycles
         )
@@ -70,7 +73,9 @@ class Orchestrator:
 
         anchor = GitMissionAnchor(workdir)
         await anchor.initialize(title=title, description=description, items=checklist)
-        session = await LocalSandbox().open(workdir=workdir)
+        session = await build_sandbox(
+            settings, allow_insecure_local=allow_insecure_local, allow_egress=allow_egress
+        ).open(workdir=workdir)
 
         lead_model = model_for_role("lead", settings)
         research_model = model_for_role("researcher", settings)
@@ -98,73 +103,114 @@ class Orchestrator:
         last_head = ""
         stopped = "max_cycles"
 
-        while cycles < settings.max_cycles:
-            decision = governor.authorize_next(ledger, cycles_done=cycles)
-            if not decision.allow:
-                recorder.record("governor_block", mission_id=mission_id, reason=decision.reason)
-                stopped = f"governor: {decision.reason}"
-                break
-
-            snapshot = await anchor.read_situational_awareness()
-            if snapshot.is_complete or snapshot.active_item is None:
-                stopped = "complete"
-                break
-            item = snapshot.active_item
-
-            briefs: list[str] = []
-            if self._research_per_item > 0:
-                queries = [
-                    f"Find context relevant to: {item.description}",
-                    f"Find existing files/code related to: {item.description}",
-                ][: self._research_per_item]
-                results = await research_fanout(
-                    model=research_model, dispatcher=read_tools, ctx=ctx, queries=queries
-                )
-                briefs = [r.brief for r in results]
-                recorder.record("research", mission_id=mission_id, item=item.id, n=len(briefs))
-
-            anchor_text = (
-                f"{snapshot.progress_summary or title}\n"
-                f"{reflections.get(item.id, '')}\n\n"
-                f"Research briefs:\n" + "\n---\n".join(briefs)
-            )
-
-            with agent_span("cycle", mission_id=mission_id, item=item.id):
-                outcome = await lead.run_cycle(
-                    ctx=ctx,
-                    mission_id=mission_id,
-                    cycle_id=f"c{cycles + 1}",
-                    anchor_text=anchor_text,
-                    checks=checks,
-                )
-            cycles += 1
-            last_head = outcome.head_sha or last_head
-
-            if outcome.is_complete:
-                stopped = "complete"
-                break
-
-            if not outcome.verified:
-                reflection = await reflect_on_failure(
-                    model=lead_model,
-                    item_description=item.description,
-                    failure_summary=f"{item.id} failed verification after {outcome.turns} turns",
-                )
-                reflections[item.id] = f"\nReflection on {item.id}: {reflection}\n"
-                recorder.record("reflection", mission_id=mission_id, item=item.id)
-                if loop_detector.observe(f"{item.id}:blocked"):
-                    stopped = f"loop on item {item.id}"
+        try:
+            while cycles < settings.max_cycles:
+                decision = governor.authorize_next(ledger, cycles_done=cycles)
+                if not decision.allow:
+                    recorder.record("governor_block", mission_id=mission_id, reason=decision.reason)
+                    stopped = f"governor: {decision.reason}"
                     break
-            elif self._do_review:
-                review = await reviewer.review(
-                    diff=f"latest commit {outcome.head_sha}", criteria=item.description, ctx=ctx
+
+                try:
+                    snapshot = await anchor.read_situational_awareness()
+                except Exception as exc:
+                    recorder.record("anchor_read_failed", mission_id=mission_id, error=str(exc))
+                    stopped = f"anchor error: {exc}"
+                    break
+                if snapshot.is_complete or snapshot.active_item is None:
+                    stopped = "complete"
+                    break
+                item = snapshot.active_item
+
+                briefs: list[str] = []
+                if self._research_per_item > 0:
+                    queries = [
+                        f"Find context relevant to: {item.description}",
+                        f"Find existing files/code related to: {item.description}",
+                    ][: self._research_per_item]
+                    # research_fanout gathers with return_exceptions=True already, but a
+                    # dispatcher or model wrapper can still raise outside a sub-agent; research is
+                    # advisory, so a failure degrades the briefs and must never abort the cycle.
+                    try:
+                        results = await research_fanout(
+                            model=research_model, dispatcher=read_tools, ctx=ctx, queries=queries
+                        )
+                        briefs = [r.brief for r in results]
+                    except Exception as exc:
+                        recorder.record(
+                            "research_failed", mission_id=mission_id, item=item.id, error=str(exc)
+                        )
+                    recorder.record("research", mission_id=mission_id, item=item.id, n=len(briefs))
+
+                anchor_text = (
+                    f"{snapshot.progress_summary or title}\n"
+                    f"{reflections.get(item.id, '')}\n\n"
+                    f"Research briefs:\n" + "\n---\n".join(briefs)
                 )
-                recorder.record(
-                    "review", mission_id=mission_id, item=item.id, blocking=review.blocking
-                )
+
+                with agent_span("cycle", mission_id=mission_id, item=item.id):
+                    try:
+                        outcome = await lead.run_cycle(
+                            ctx=ctx,
+                            mission_id=mission_id,
+                            cycle_id=f"c{cycles + 1}",
+                            anchor_text=anchor_text,
+                            checks=checks,
+                        )
+                    except Exception as exc:
+                        # A raising cycle must still be recorded and must not skip releasing the
+                        # sandbox: a leaked container per failed mission is how a long run dies.
+                        recorder.record(
+                            "cycle_failed", mission_id=mission_id, item=item.id, error=str(exc)
+                        )
+                        stopped = f"cycle error: {exc}"
+                        break
+                cycles += 1
+                last_head = outcome.head_sha or last_head
+
+                if outcome.is_complete:
+                    stopped = "complete"
+                    break
+
+                if not outcome.verified:
+                    try:
+                        reflection = await reflect_on_failure(
+                            model=lead_model,
+                            item_description=item.description,
+                            failure_summary=(
+                                f"{item.id} failed verification after {outcome.turns} turns"
+                            ),
+                        )
+                        reflections[item.id] = f"\nReflection on {item.id}: {reflection}\n"
+                    except Exception as exc:
+                        # Reflection is an optimisation, not a gate: failing to produce it must not
+                        # throw away a cycle that already committed its work.
+                        recorder.record(
+                            "reflection_failed", mission_id=mission_id, item=item.id, error=str(exc)
+                        )
+                    recorder.record("reflection", mission_id=mission_id, item=item.id)
+                    if loop_detector.observe(f"{item.id}:blocked:{outcome.head_sha}"):
+                        stopped = f"loop on item {item.id}"
+                        break
+                elif self._do_review:
+                    try:
+                        review = await reviewer.review(
+                            diff=f"latest commit {outcome.head_sha}",
+                            criteria=item.description,
+                            ctx=ctx,
+                        )
+                        recorder.record(
+                            "review", mission_id=mission_id, item=item.id, blocking=review.blocking
+                        )
+                    except Exception as exc:
+                        recorder.record(
+                            "review_failed", mission_id=mission_id, item=item.id, error=str(exc)
+                        )
+        finally:
+            # Always release the container/VM, even if a cycle raises.
+            await session.close()
 
         final = await anchor.read_checklist()
-        await session.close()
         items_done = sum(1 for i in final.items if i.status == "done")
         return MissionSummary(
             mission_id=mission_id,

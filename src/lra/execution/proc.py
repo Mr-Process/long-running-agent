@@ -13,6 +13,33 @@ import subprocess
 
 from lra.contracts.sandbox import ExecResult
 
+# Only these host variables reach a model-generated command. Everything else in ``os.environ``
+# (API keys, tokens, cloud credentials) is a secret the agent must not be able to read out of its
+# own environment -- the argv is model-written, so it can simply print them.
+_BASE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "PATHEXT",
+    "COMSPEC",
+    "APPDATA",
+    "LOCALAPPDATA",
+)
+
+
+def base_env(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    """The minimal environment a sandboxed command gets: a whitelist plus explicit overrides."""
+    env = {key: os.environ[key] for key in _BASE_ENV_KEYS if key in os.environ}
+    if overrides:
+        env.update(overrides)
+    return env
+
 
 async def run_proc(
     argv: list[str],
@@ -23,7 +50,9 @@ async def run_proc(
 ) -> ExecResult:
     """Run ``argv`` in ``cwd`` and return a real ``ExecResult`` (never raises on non-zero exit)."""
 
-    merged_env = {**os.environ, **env} if env else None
+    # shortcut: a whitelist, not the whole host env, so a model-written argv cannot print the
+    # operator's secrets. Upgrade when a tool legitimately needs more host variables.
+    merged_env = base_env(env)
 
     def _run() -> ExecResult:
         try:

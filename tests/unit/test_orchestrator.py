@@ -14,7 +14,9 @@ from lra.state import git_ops
 
 @pytest.mark.asyncio
 async def test_orchestrator_completes_mission_with_org(tmp_path: Path) -> None:
-    settings = Settings(model_backend="stub", budget_usd_ceiling=100.0, max_cycles=20)
+    settings = Settings(
+        model_backend="stub", budget_usd_ceiling=100.0, max_cycles=20, allow_insecure_local=True
+    )
     orchestrator = Orchestrator(settings, research_per_item=1, do_review=True)
     checklist = Checklist(
         items=[

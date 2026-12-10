@@ -23,9 +23,21 @@ class CostEntry(BaseModel):
 
 
 class CostLedger(BaseModel):
-    """Append-only ledger of spend for one mission."""
+    """Append-only ledger of spend for one mission.
+
+    ``entries`` keeps only the most recent ``max_entries`` turns so a multi-week mission cannot grow
+    the process without bound. The running totals are maintained incrementally, so spend reported
+    to the governor stays exact even after old entries are evicted.
+    """
 
     entries: list[CostEntry] = Field(default_factory=list)
+    max_entries: int = 5000
+    total_usd: float = 0.0
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    turns_seen: int = 0
+    cycles_seen: int = 0
+    last_cycle_id: str = ""
 
     def record(self, *, cycle_id: str, usage: Usage, usd: float) -> CostEntry:
         entry = CostEntry(
@@ -36,20 +48,23 @@ class CostLedger(BaseModel):
             usd=usd,
         )
         self.entries.append(entry)
+        self.total_usd += usd
+        self.total_input_tokens += usage.input_tokens
+        self.total_output_tokens += usage.output_tokens
+        self.turns_seen += 1
+        # A cycle is many turns; counting records as cycles under-projected the next cycle's cost
+        # (the governor's estimate) by the number of turns per cycle, so track distinct ids.
+        if cycle_id != self.last_cycle_id:
+            self.cycles_seen += 1
+            self.last_cycle_id = cycle_id
+        if len(self.entries) > self.max_entries > 0:
+            del self.entries[: len(self.entries) - self.max_entries]
         return entry
 
-    @property
-    def total_usd(self) -> float:
-        return sum(e.usd for e in self.entries)
-
-    @property
-    def total_input_tokens(self) -> int:
-        return sum(e.input_tokens for e in self.entries)
-
-    @property
-    def total_output_tokens(self) -> int:
-        return sum(e.output_tokens for e in self.entries)
+    def mean_usd_per_turn(self) -> float:
+        """Average spend per model turn."""
+        return self.total_usd / self.turns_seen if self.turns_seen else 0.0
 
     def mean_usd_per_cycle(self) -> float:
-        cycles = {e.cycle_id for e in self.entries}
-        return self.total_usd / len(cycles) if cycles else 0.0
+        """Average spend per cycle (the unit the budget governor authorizes)."""
+        return self.total_usd / self.cycles_seen if self.cycles_seen else 0.0

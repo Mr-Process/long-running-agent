@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     # Claude (paid API key, or Agent SDK via a Pro/Max subscription).
     anthropic_api_key: str | None = None
+    # Concrete model id per role tier. Kept configurable because provider model ids change:
+    # a hardcoded speculative id fails every call with a 404 instead of degrading gracefully.
+    claude_opus_model: str = "claude-opus-4-8"
+    claude_sonnet_model: str = "claude-sonnet-4-6"
+    claude_haiku_model: str = "claude-haiku-4-5"
 
     # --- Durable control plane (Temporal) --------------------------------------------
     temporal_address: str = "localhost:7233"
@@ -46,6 +51,12 @@ class Settings(BaseSettings):
     workspace_root: str = ".lra/workspaces"
     object_store_root: str = ".lra/objects"
 
+    # --- Execution isolation ---------------------------------------------------------
+    # Commands run on the host by default ONLY when this is enabled (or the CLI is given
+    # ``--insecure-local``). Without it, missions require a container sandbox.
+    allow_insecure_local: bool = False
+    sandbox_image: str = "python:3.12-slim"
+
     # --- Governor (pre-emptive cost / loop guards) -----------------------------------
     budget_usd_ceiling: float = 10.0
     max_cycles: int = 1000
@@ -53,6 +64,9 @@ class Settings(BaseSettings):
     stall_limit: int = 5  # consecutive non-progressing cycles before forced re-plan
 
     # --- Observability ---------------------------------------------------------------
+    # Cap the events held in memory; the full trace always streams to .lra/trace.jsonl.
+    trace_max_events: int = 2000
+    cost_ledger_max_entries: int = 5000
     langfuse_host: str | None = None
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None

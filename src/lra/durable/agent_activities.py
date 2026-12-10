@@ -9,7 +9,7 @@ from lra.agents.subagent import SubAgent
 from lra.contracts.tools import ToolContext
 from lra.durable.types import SubAgentInput, SubAgentOutput
 from lra.execution.dispatcher import AllowListDispatcher
-from lra.execution.sandbox_local import LocalSandbox
+from lra.execution.factory import build_sandbox
 from lra.execution.tools import default_local_tools
 from lra.model import build_provider
 
@@ -18,7 +18,7 @@ from lra.model import build_provider
 async def run_subagent(inp: SubAgentInput) -> SubAgentOutput:
     """Construct + run one sub-agent and return its condensed brief."""
     role = ROLES[inp.role_name]
-    session = await LocalSandbox().open(workdir=inp.workdir)
+    session = await build_sandbox(allow_egress=inp.allow_egress).open(workdir=inp.workdir)
     dispatcher = AllowListDispatcher(
         default_local_tools(),
         allow_mutating=role.allow_mutating,

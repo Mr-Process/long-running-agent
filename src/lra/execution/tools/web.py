@@ -41,24 +41,36 @@ class WebSearchTool:
         api_key: str,
         provider: WebProvider = "tavily",
         client: httpx.AsyncClient | None = None,
+        egress_policy: EgressPolicy | None = None,
     ) -> None:
         self._api_key = api_key
         self._provider = provider
         self._client = client or httpx.AsyncClient(timeout=30.0)
+        self._egress_policy = egress_policy
+
+    def _endpoint(self) -> str:
+        if self._provider == "tavily":
+            return "https://api.tavily.com/search"
+        return "https://api.exa.ai/search"
 
     async def run(self, arguments: dict[str, object], ctx: ToolContext) -> ToolResult:
+        # The dispatcher's egress flag is per-tool; the host allow-list is per-destination, so it
+        # must be checked here too or ``allow_egress=True`` means "any host we happen to call".
+        endpoint = self._endpoint()
+        if self._egress_policy is not None and not self._egress_policy.permits(endpoint):
+            return ToolResult.failure(f"egress blocked by policy: {endpoint!r}")
         query = str(arguments.get("query", ""))
         raw_n = arguments.get("max_results", 5)
         n = raw_n if isinstance(raw_n, int) and raw_n > 0 else 5
         try:
             if self._provider == "tavily":
                 resp = await self._client.post(
-                    "https://api.tavily.com/search",
+                    endpoint,
                     json={"api_key": self._api_key, "query": query, "max_results": n},
                 )
             else:
                 resp = await self._client.post(
-                    "https://api.exa.ai/search",
+                    endpoint,
                     headers={"x-api-key": self._api_key},
                     json={"query": query, "numResults": n},
                 )
@@ -98,21 +110,41 @@ class FetchUrlTool:
         client: httpx.AsyncClient | None = None,
         egress_policy: EgressPolicy | None = None,
         broker: CredentialBroker | None = None,
+        max_redirects: int = 5,
     ) -> None:
-        self._client = client or httpx.AsyncClient(timeout=30.0, follow_redirects=True)
+        # Redirects are followed by hand (below) so every hop is re-checked against the allow-list;
+        # httpx's own ``follow_redirects`` only ever saw the first URL.
+        self._client = client or httpx.AsyncClient(timeout=30.0, follow_redirects=False)
         self._egress_policy = egress_policy
         self._broker = broker
+        self._max_redirects = max_redirects
 
     async def run(self, arguments: dict[str, object], ctx: ToolContext) -> ToolResult:
         url = str(arguments.get("url", ""))
-        # Enforce the egress allow-list in code (default-deny) before any network call.
-        if self._egress_policy is not None and not self._egress_policy.permits(url):
-            return ToolResult.failure(f"egress blocked by policy: {url!r}")
-        headers: dict[str, str] = {}
+        # Placeholders in caller-supplied headers are swapped for real secrets here, at the egress
+        # boundary, so the model never holds a usable credential.
+        raw_headers = arguments.get("headers")
+        supplied: dict[str, str] = {}
+        if isinstance(raw_headers, dict):
+            supplied = {str(key): str(value) for key, value in raw_headers.items()}
+        headers = supplied
         if self._broker is not None:
-            headers = self._broker.resolve_headers(headers)
+            headers = self._broker.resolve_headers(supplied)
         try:
-            resp = await self._client.get(url, headers=headers or None)
+            # Enforce the egress allow-list in code (default-deny) on the first URL AND on every
+            # redirect target: an allow-listed host that 302s to evil.test is the classic bypass.
+            current = url
+            for _ in range(self._max_redirects + 1):
+                if self._egress_policy is not None and not self._egress_policy.permits(current):
+                    return ToolResult.failure(f"egress blocked by policy: {current!r}")
+                resp = await self._client.get(current, headers=headers or None)
+                if not resp.is_redirect:
+                    break
+                current = str(resp.headers.get("location", ""))
+                if not current:
+                    return ToolResult.failure("redirect without a Location header")
+            else:
+                return ToolResult.failure(f"too many redirects (>{self._max_redirects})")
             resp.raise_for_status()
             text = resp.text
         except httpx.HTTPError as exc:

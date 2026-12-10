@@ -63,8 +63,10 @@ class SubAgent:
         for turns in range(1, self._max_turns + 1):
             result = await self._model.complete(messages)
             action = parse_action(result.text, result.tool_calls)
-            if action.done or action.tool is None:
-                brief = action.summary or result.text
+            if action.tool is None:
+                # Done signal, or a reply we could not parse — either way the investigation stops
+                # here; an unparseable reply is reported as its raw text, not as a fake summary.
+                brief = action.summary if action.done else result.text
                 break
             call = ToolCall(
                 id=f"{self._role.name}-{turns}", name=action.tool, arguments=action.arguments

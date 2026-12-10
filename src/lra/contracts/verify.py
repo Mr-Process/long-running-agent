@@ -14,6 +14,8 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from lra.contracts.sandbox import SandboxSession
+
 
 class Check(BaseModel):
     """A single deterministic check: an argv run in the work directory."""
@@ -52,6 +54,11 @@ class VerificationResult(BaseModel):
 class Verifier(Protocol):
     """Runs deterministic checks and returns ground-truth pass/fail. Impl: ``src/lra/verify/``."""
 
-    async def verify(self, workdir: str, checks: list[Check]) -> VerificationResult:
-        """Run ``checks`` in ``workdir`` and return the aggregate verdict."""
+    async def verify(
+        self,
+        workdir: str,
+        checks: list[Check],
+        session: SandboxSession | None = None,
+    ) -> VerificationResult:
+        """Run ``checks`` in ``workdir`` (inside ``session`` when it is a real sandbox)."""
         ...

@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from lra.contracts.tools import ToolContext, ToolResult, ToolSpec
+from lra.execution.paths import PathEscapeError, resolve_within
 from lra.execution.tools.limits import MAX_TOOL_OUTPUT
 
 _IGNORE_PARTS = {".git", "__pycache__", ".venv", "node_modules", ".mypy_cache", ".ruff_cache"}
@@ -18,6 +19,11 @@ def _ignored(path: Path) -> bool:
 
 def _clip(text: str) -> str:
     return text if len(text) <= MAX_TOOL_OUTPUT else text[:MAX_TOOL_OUTPUT] + "\n…[truncated]"
+
+
+def _confine(ctx: ToolContext, path: str) -> Path:
+    """Resolve a model-supplied path inside the workspace; raise on an escape attempt."""
+    return resolve_within(ctx.session.workdir, path)
 
 
 class ReadFileTool:
@@ -33,6 +39,10 @@ class ReadFileTool:
 
     async def run(self, arguments: dict[str, object], ctx: ToolContext) -> ToolResult:
         path = str(arguments.get("path", ""))
+        try:
+            _confine(ctx, path)
+        except PathEscapeError as exc:
+            return ToolResult.failure(str(exc))
         try:
             content = await ctx.session.read_file(path)
         except OSError as exc:
@@ -58,6 +68,10 @@ class WriteFileTool:
         if not isinstance(content, str):
             return ToolResult.failure("'content' must be a string")
         try:
+            _confine(ctx, path)
+        except PathEscapeError as exc:
+            return ToolResult.failure(str(exc))
+        try:
             await ctx.session.write_file(path, content)
         except OSError as exc:
             return ToolResult.failure(f"cannot write {path!r}: {exc}")
@@ -76,7 +90,10 @@ class ListFilesTool:
 
     async def run(self, arguments: dict[str, object], ctx: ToolContext) -> ToolResult:
         subdir = str(arguments.get("subdir", "") or "")
-        root = Path(ctx.session.workdir) / subdir
+        try:
+            root = _confine(ctx, subdir)
+        except PathEscapeError as exc:
+            return ToolResult.failure(str(exc))
 
         def _walk() -> list[str]:
             found: list[str] = []
@@ -112,7 +129,10 @@ class GrepTool:
             regex = re.compile(pattern)
         except re.error as exc:
             return ToolResult.failure(f"bad regex: {exc}")
-        root = Path(ctx.session.workdir) / subdir
+        try:
+            root = _confine(ctx, subdir)
+        except PathEscapeError as exc:
+            return ToolResult.failure(str(exc))
 
         def _search() -> list[str]:
             hits: list[str] = []

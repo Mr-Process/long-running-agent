@@ -17,7 +17,7 @@ from lra.contracts.state import Checklist
 from lra.contracts.tools import ToolContext
 from lra.contracts.verify import Check
 from lra.execution.dispatcher import AllowListDispatcher
-from lra.execution.sandbox_local import LocalSandbox
+from lra.execution.factory import build_sandbox
 from lra.execution.tools import default_local_tools
 from lra.governor.cost import CostLedger
 from lra.governor.governor import BudgetGovernor, LoopDetector
@@ -53,12 +53,20 @@ async def run_mission_local(
     settings: Settings | None = None,
     anchor_text: str | None = None,
     allow_egress: bool = False,
+    allow_insecure_local: bool | None = None,
 ) -> MissionSummary:
-    """Initialize the anchor and run cycles until done / blocked / over-budget / looping."""
+    """Initialize the anchor and run cycles until done / blocked / over-budget / looping.
+
+    Model-generated commands run in the configured sandbox. By default that is a container;
+    host execution happens only when ``allow_insecure_local`` (or ``LRA_ALLOW_INSECURE_LOCAL``)
+    is explicitly set, because a model-driven argv on the host is arbitrary code execution.
+    """
     settings = settings or get_settings()
     configure_logging()
-    recorder = TraceRecorder()
-    ledger = CostLedger()
+    recorder = TraceRecorder(
+        trace_path=f"{workdir}/.lra/trace.jsonl", max_events=settings.trace_max_events
+    )
+    ledger = CostLedger(max_entries=settings.cost_ledger_max_entries)
     governor = BudgetGovernor(
         ceiling_usd=settings.budget_usd_ceiling, max_cycles=settings.max_cycles
     )
@@ -67,7 +75,9 @@ async def run_mission_local(
     anchor = GitMissionAnchor(workdir)
     await anchor.initialize(title=title, description=description, items=checklist)
 
-    session = await LocalSandbox().open(workdir=workdir)
+    session = await build_sandbox(
+        settings, allow_insecure_local=allow_insecure_local, allow_egress=allow_egress
+    ).open(workdir=workdir)
     dispatcher = AllowListDispatcher(default_local_tools(), allow_egress=allow_egress)
     loop = AgentLoop(
         model=build_provider(settings),
@@ -86,34 +96,48 @@ async def run_mission_local(
     cycles = 0
     last_head = ""
     stopped = "max_cycles"
-    while cycles < settings.max_cycles:
-        decision = governor.authorize_next(ledger, cycles_done=cycles)
-        if not decision.allow:
-            recorder.record("governor_block", mission_id=mission_id, reason=decision.reason)
-            stopped = f"governor: {decision.reason}"
-            break
+    try:
+        while cycles < settings.max_cycles:
+            decision = governor.authorize_next(ledger, cycles_done=cycles)
+            if not decision.allow:
+                recorder.record("governor_block", mission_id=mission_id, reason=decision.reason)
+                stopped = f"governor: {decision.reason}"
+                break
 
-        outcome = await loop.run_cycle(
-            ctx=ctx,
-            mission_id=mission_id,
-            cycle_id=f"c{cycles + 1}",
-            anchor_text=text,
-            checks=checks,
-        )
-        cycles += 1
-        last_head = outcome.head_sha or last_head
+            try:
+                outcome = await loop.run_cycle(
+                    ctx=ctx,
+                    mission_id=mission_id,
+                    cycle_id=f"c{cycles + 1}",
+                    anchor_text=text,
+                    checks=checks,
+                )
+            except Exception as exc:
+                # Record it and stop cleanly: the anchor is consistent (each cycle checkpoints
+                # atomically) and the sandbox is released in ``finally`` below.
+                recorder.record("cycle_failed", mission_id=mission_id, error=str(exc))
+                stopped = f"cycle error: {exc}"
+                break
+            cycles += 1
+            last_head = outcome.head_sha or last_head
 
-        if outcome.is_complete:
-            stopped = "complete"
-            break
-        # Stop if the same item keeps failing verification (stuck/looping).
-        if not outcome.verified and loop_detector.observe(f"{outcome.item_id}:blocked"):
-            recorder.record("loop_detected", mission_id=mission_id, item_id=outcome.item_id or "")
-            stopped = f"loop on item {outcome.item_id}"
-            break
+            if outcome.is_complete:
+                stopped = "complete"
+                break
+            # Stop if the same item keeps failing verification without the tree changing.
+            if not outcome.verified and loop_detector.observe(
+                f"{outcome.item_id}:blocked:{outcome.head_sha}"
+            ):
+                recorder.record(
+                    "loop_detected", mission_id=mission_id, item_id=outcome.item_id or ""
+                )
+                stopped = f"loop on item {outcome.item_id}"
+                break
+    finally:
+        # Always release the container/VM, including on an unexpected exception.
+        await session.close()
 
     final = await anchor.read_checklist()
-    await session.close()
     items_done = sum(1 for item in final.items if item.status == "done")
     return MissionSummary(
         mission_id=mission_id,
@@ -136,6 +160,7 @@ async def plan_and_run_local(
     checks: list[Check] | None = None,
     settings: Settings | None = None,
     allow_egress: bool = False,
+    allow_insecure_local: bool | None = None,
 ) -> MissionSummary:
     """Mission intake → execution: the Planner decomposes ``task`` into a checklist, then run it."""
     settings = settings or get_settings()
@@ -148,4 +173,5 @@ async def plan_and_run_local(
         checks=checks,
         settings=settings,
         allow_egress=allow_egress,
+        allow_insecure_local=allow_insecure_local,
     )

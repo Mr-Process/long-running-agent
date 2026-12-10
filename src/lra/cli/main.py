@@ -44,6 +44,16 @@ def run_local(
         ".lra/workspaces/local", help="Workspace dir (becomes a git repo)."
     ),
     description: str = typer.Option("", help="Mission description."),
+    insecure_local: bool = typer.Option(
+        False,
+        "--insecure-local",
+        help="Run model-generated commands on THIS host instead of in a container. Dangerous.",
+    ),
+    allow_egress: bool = typer.Option(
+        False,
+        "--allow-egress",
+        help="Give the sandbox network access and permit egress tools (default: none).",
+    ),
 ) -> None:
     """Run a mission locally (no Temporal) until complete / blocked / over-budget."""
     import asyncio
@@ -56,7 +66,12 @@ def run_local(
     )
     summary = asyncio.run(
         run_mission_local(
-            workdir=workdir, title=title, description=description, checklist=checklist
+            workdir=workdir,
+            title=title,
+            description=description,
+            checklist=checklist,
+            allow_insecure_local=insecure_local,
+            allow_egress=allow_egress,
         )
     )
     typer.echo(f"mission {summary.mission_id}: {summary.stopped_reason}")
@@ -76,13 +91,31 @@ def mission(
     workdir: str = typer.Option(
         ".lra/workspaces/mission", help="Workspace dir (becomes a git repo)."
     ),
+    insecure_local: bool = typer.Option(
+        False,
+        "--insecure-local",
+        help="Run model-generated commands on THIS host instead of in a container. Dangerous.",
+    ),
+    allow_egress: bool = typer.Option(
+        False,
+        "--allow-egress",
+        help="Give the sandbox network access and permit egress tools (default: none).",
+    ),
 ) -> None:
     """Plan a task into a checklist, then run it locally to completion."""
     import asyncio
 
     from lra.agent.runner import plan_and_run_local
 
-    summary = asyncio.run(plan_and_run_local(workdir=workdir, title=title, task=task))
+    summary = asyncio.run(
+        plan_and_run_local(
+            workdir=workdir,
+            title=title,
+            task=task,
+            allow_insecure_local=insecure_local,
+            allow_egress=allow_egress,
+        )
+    )
     typer.echo(f"mission {summary.mission_id}: {summary.stopped_reason}")
     typer.echo(
         f"items {summary.items_done}/{summary.items_total}  "
@@ -95,6 +128,16 @@ def orchestrate(
     task: str = typer.Option(..., help="The mission / task description."),
     title: str = typer.Option("mission", help="Mission title."),
     workdir: str = typer.Option(".lra/workspaces/org", help="Workspace dir (becomes a git repo)."),
+    insecure_local: bool = typer.Option(
+        False,
+        "--insecure-local",
+        help="Run model-generated commands on THIS host instead of in a container. Dangerous.",
+    ),
+    allow_egress: bool = typer.Option(
+        False,
+        "--allow-egress",
+        help="Give the sandbox network access and permit egress tools (default: none).",
+    ),
 ) -> None:
     """Plan, then run the FULL multi-agent org (research fan-out + Lead + review) locally."""
     import asyncio
@@ -107,7 +150,12 @@ def orchestrate(
     async def _run() -> MissionSummary:
         checklist = await Planner(build_provider()).plan(title=title, description=task)
         return await Orchestrator().run_mission(
-            workdir=workdir, title=title, description=task, checklist=checklist
+            workdir=workdir,
+            title=title,
+            description=task,
+            checklist=checklist,
+            allow_insecure_local=insecure_local,
+            allow_egress=allow_egress,
         )
 
     summary = asyncio.run(_run())

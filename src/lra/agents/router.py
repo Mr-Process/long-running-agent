@@ -21,6 +21,6 @@ def model_for_role(role_name: str, settings: Settings | None = None) -> ModelPro
         from lra.model.claude import ClaudeModel
 
         return ClaudeModel(
-            api_key=settings.anthropic_api_key, model_name=claude_model_for(role.tier)
+            api_key=settings.anthropic_api_key, model_name=claude_model_for(role.tier, settings)
         )
     return build_provider(settings)

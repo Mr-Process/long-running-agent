@@ -114,10 +114,18 @@ ROLES: dict[str, RoleSpec] = {
 _CLAUDE_BY_TIER: dict[ModelTier, str] = {
     ModelTier.OPUS: "claude-opus-4-8",
     ModelTier.SONNET: "claude-sonnet-4-6",
-    ModelTier.HAIKU: "claude-haiku-4-5-20251001",
+    ModelTier.HAIKU: "claude-haiku-4-5",
 }
 
 
-def claude_model_for(tier: ModelTier) -> str:
-    """Map a role's model tier to a concrete Claude model id."""
+def claude_model_for(tier: ModelTier, settings: object | None = None) -> str:
+    """Map a role's model tier to a concrete Claude model id.
+
+    Settings win over the defaults so an operator can pin whatever id their account can
+    actually reach; a retired or speculative id would otherwise fail every call with a 404.
+    """
+    if settings is not None:
+        override = getattr(settings, f"claude_{tier.value}_model", None)
+        if isinstance(override, str) and override:
+            return override
     return _CLAUDE_BY_TIER[tier]

@@ -19,6 +19,14 @@ and verifying with real tests.
    `AllowListDispatcher` gates every tool call (allow-list + default-deny egress + arg
    validation). Tools: fs / shell / git / verify / **web search + fetch (deep research)**.
    → `src/lra/execution/`
+
+   **Isolation is the default.** `build_sandbox` (`src/lra/execution/factory.py`) hands missions a
+   container sandbox; the host (`LocalSandbox`) is used only with an explicit `--insecure-local`
+   flag or `LRA_ALLOW_INSECURE_LOCAL=true`, since a model-driven argv on the host is arbitrary code
+   execution. If no container backend is reachable the mission fails with that instruction rather
+   than silently degrading to the host. Independently, every model-supplied path is resolved
+   through `resolve_within` (workspace root + `os.path.commonpath`), in the fs tools and in the
+   session itself, so `../` and absolute paths are refused.
 4. **Safety / governance / verification.** The `DeterministicVerifier` is the only merge gate
    (exit-code ground truth). The `BudgetGovernor` pre-emptively caps spend; the `LoopDetector`
    stops oscillation; HITL gates pause on irreversible actions with a timeout + default.

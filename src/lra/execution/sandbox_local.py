@@ -12,6 +12,7 @@ import asyncio
 from pathlib import Path
 
 from lra.contracts.sandbox import ExecResult, Sandbox, SandboxSession, Snapshot
+from lra.execution.paths import resolve_within
 from lra.execution.proc import run_proc
 from lra.state import git_ops
 
@@ -34,7 +35,7 @@ class LocalSandboxSession(SandboxSession):
 
     async def write_file(self, relpath: str, content: str) -> None:
         def _write() -> None:
-            path = Path(self.workdir) / relpath
+            path = resolve_within(self.workdir, relpath)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
 
@@ -42,7 +43,7 @@ class LocalSandboxSession(SandboxSession):
 
     async def read_file(self, relpath: str) -> str:
         def _read() -> str:
-            return (Path(self.workdir) / relpath).read_text(encoding="utf-8")
+            return resolve_within(self.workdir, relpath).read_text(encoding="utf-8")
 
         return await asyncio.to_thread(_read)
 
